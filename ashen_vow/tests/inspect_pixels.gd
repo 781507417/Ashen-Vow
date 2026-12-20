@@ -1,0 +1,200 @@
+extends SceneTree
+# Offline metadata bake. All positions use full source pixels. X = weight-bearing
+# point, Y = bottom opaque pixel. Use the keyed surface to anchor the material UV.
+const NAMES=["arming_v2","great","long","bow","cross","daggers","staff","orb","scythe","leaps/knight","leaps/ranger","leaps/mage","leaps/lise","extra/arming","extra/great","extra/long","stride/bow","extra/cross","stride/daggers","cadence/arming","cadence/great","cadence/long","cadence/bow","cadence/cross","cadence/daggers"]
+const X=[
+	[163,454,776,1091,151,463,763,1070,155,462,765,1091,157,450,758,1069],
+	[134,439,732,1064,158,456,759,1047,142,455,760,1041,118,440,765,1067],
+	[154,452,768,1086,124,397,707,1040,133,430,740,1064,132,420,721,1038],
+	[174,473,778,1090,151,453,774,1086,172,459,783,1080,153,463,770,1080],
+	[169,471,777,1098,163,463,777,1094,147,457,773,1090,151,464,775,1091],
+	[184,482,782,1100,159,454,768,1097,152,456,753,1095,161,466,765,1064],
+	[158,473,780,1094,163,473,760,1084,146,463,774,1087,151,471,773,1074],
+	[175,474,787,1100,169,474,774,1086,179,481,786,1100,160,467,771,1080],
+	[150,458,758,1074,154,454,740,1048,133,448,760,1049,149,445,751,1080],
+	[157,470,780,1091,156,470,782,1080,157,473,782,1084,157,462,773,1103],
+	[155,479,787,1083,155,474,787,1081,153,474,783,1082,158,468,781,1100],
+	[161,475,792,1088,161,474,794,1092,159,473,795,1091,151,466,780,1099],
+	[168,472,773,1076,154,458,754,1087,153,463,767,1084,150,455,773,1095],
+	[166,472,773,1080,164,466,767,1064,155,459,751,1047,158,437,746,1047],
+	[126,440,742,1053,121,432,744,1055,138,477,785,1036,159,479,784,1053],
+	[141,446,749,1056,144,449,746,1056,142,433,739,1051,142,427,756,1061],
+	[151,476,786,1094,145,472,770,1092,155,468,766,1080,152,469,782,1093],
+	[156,476,785,1098,166,481,791,1103,152,473,786,1095,163,470,776,1098],
+	[156,466,778,1099,155,469,780,1099,141,463,770,1095,168,489,800,1110],
+	[155,451,765,1085,149,454,761,1082,147,470,778,1092,132,448,763,1084],
+	[101,417,731,1045,101,416,723,1032,103,418,741,1067,114,399,717,1044],
+	[140,435,744,1053,141,439,749,1060,131,451,747,1077,122,438,752,1065],
+	[152,454,772,1087,153,466,765,1080,153,466,778,1092,155,451,761,1071],
+	[149,475,790,1092,145,463,777,1094,153,462,781,1091,157,466,792,1093],
+	[168,460,781,1082,154,465,787,1094,166,461,775,1092,154,462,760,1093]
+]
+const BLADES=[0,1,2,13,14,15,19,20,21]
+const SIZE=464
+const LENGTH=1.30
+
+# Build a padded sprite atlas. Stretch the keyed metal along its own local axis,
+# leaving the guard, fingers, costume, footing and blade thickness intact.
+func sword_cel(dst:Image,src:Image,f,box:Rect2i,hand:Vector2,end:Vector2) -> Vector2i:
+	var shift:=Vector2i(f%4,f/4)*SIZE+(Vector2i(SIZE,SIZE)-box.size)/2-box.position
+	dst.blit_rect(src,box,box.position+shift)
+	var d:=hand.direction_to(end)
+	var normal:=d.orthogonal()
+	var anchor:=hand+d*18.0
+	var length:=end.distance_to(hand)
+	var limit:=length*LENGTH-18
+	var rect:=Rect2i(anchor,Vector2i.ONE).expand(Vector2i(hand.lerp(end,LENGTH))).grow(43)
+	for y in range(rect.position.y,rect.end.y):
+		for x in range(rect.position.x,rect.end.x):
+			var p:=Vector2(x,y)
+			var u:float=(p-anchor).dot(d)
+			if u<3 or u>limit+3 or absf(normal.dot(p-anchor))>40: continue
+			var uv:=Vector2i((p-d*(u-u*(length-18)/limit)).round())
+			if !box.has_point(uv): continue
+			var color:=src.get_pixelv(uv)
+			if color.a<0.8: continue
+			if minf(color.b,color.g)-color.r<0.10:
+				# Keep the border and highlights only beside the key.
+				var near:=false
+				for delta in [Vector2i(4,0),Vector2i(-4,0),Vector2i(0,4),Vector2i(0,-4)]:
+					if !box.has_point(uv+delta): continue
+					var other:=src.get_pixelv(uv+delta)
+					if other.a>0.8 and minf(other.g,other.b)-other.r>0.2:
+						near=true
+						break
+				if !near: continue
+			dst.set_pixelv(Vector2i(x,y)+shift,color)
+	return shift
+
+func isolated_cell(img:Image,rect:Rect2i) -> Image:
+	# Keep adjacent cloaks and metal on their own side of tight column seams.
+	var tile:=img.get_region(rect)
+	var mask:=BitMap.new()
+	mask.create_from_image_alpha(tile,0.76)
+	var size:=tile.get_size()
+	for y in size.y:
+		for side in [0,size.x-1]:
+			for strip in 10:
+				var start:=Vector2i(abs(side-strip),y)
+				if !mask.get_bitv(start): continue
+				var queue: Array[Vector2i]=[start]
+				mask.set_bitv(start,false)
+				var head:=0
+				while head<queue.size():
+					var pt:=queue[head]
+					head+=1
+					for step in [Vector2i.UP,Vector2i.DOWN,Vector2i.LEFT,Vector2i.RIGHT]:
+						var next: Vector2i=pt+step
+						if next.x<0 or next.y<0 or next.x>=size.x or next.y>=size.y or !mask.get_bitv(next): continue
+						mask.set_bitv(next,false)
+						queue.append(next)
+				if head<680:
+					for pt in queue: tile.set_pixelv(pt,Color.TRANSPARENT)
+	return tile
+
+func _initialize():
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://art/poses/tempered"))
+	var output=FileAccess.open("res://game/pixel_data.gd",FileAccess.WRITE)
+	output.store_line("# Generated by tests/inspect_pixels.gd. Rect, foot pivot, material center, UV basis.\nextends RefCounted\nconst FRAMES=[")
+	for w in NAMES.size():
+		var img: Image=load("res://art/poses/"+NAMES[w]+".png").get_image()
+		output.store_line("\t[ # "+NAMES[w])
+		var dst=Image.create(SIZE*4,SIZE*4,false,Image.FORMAT_RGBA8) if w in BLADES else null
+		for f in 16:
+			var row=f/4
+			var ys=[0,310,610,935,1254]
+			var xs=[0,313,625,944,1254]
+			if w==0: ys=[0,292,598,947,1254]
+			if w==8:
+				xs=[[0,312,625,940,1254],[0,298,620,939,1254],[0,300,618,905,1254],[0,303,593,913,1254]][row]
+				ys=[0,315,617,937,1254]
+			if w>=9: ys=[0,313,628,946,1254]
+			if w==13: xs=[[0,307,610,911,1254],[0,302,602,900,1254],[0,298,580,890,1254],[0,277,563,888,1254]][row]
+			if w==14: xs=[0,312,620,929 if row!=0 else 922,1254]
+			if w==15: xs=[0,306,625,939 if row==2 else 917,1254]
+			if w==16: ys=[0,305,619,934,1254]
+			if w==18: ys=[0,310,627,925,1254]
+			if w==19: xs=[0,321,623,938,1254]
+			if w==20:
+				xs=[[0,312,625,938,1254],[0,310,623,933,1254],[0,316,641,940,1254],[0,314,624,941,1254]][row]
+				ys=[0,315,617,951,1254]
+			if w==22: ys=[0,310,619,933,1254]
+			if w==24:
+				ys=[0,317,633,941,1254]
+				xs=[0,320,632,937,1254]
+			if w==12:
+				ys=[0,312,640,928,1254]
+				xs=[[0,321,627,944,1254],[0,294,607,915,1254],[0,302,621,960,1254],[0,315,612,932,1254]][row]
+			if w==2:
+				xs=[[0,300,625,932,1254],[0,296,594,943,1254],[0,300,618,918,1254],[0,300,623,912,1254]][row]
+			if w==5: xs[3]=947
+			if w in BLADES:
+				var cell:=Rect2i(xs[f%4],ys[row],xs[f%4+1]-xs[f%4],ys[row+1]-ys[row])
+				img.blit_rect(isolated_cell(img,cell),Rect2i(Vector2i.ZERO,cell.size),cell.position)
+			var rect=Rect2i(X[w][f],(ys[row+1]+ys[row])/2,1,1)
+			var points=PackedVector2Array()
+			var center=Vector2.ZERO
+			for y in range(ys[row],ys[row+1]):
+				for x in range(xs[f%4],xs[f%4+1]):
+					var col=img.get_pixel(x,y)
+					if col.a<0.82: continue
+					rect=rect.expand(Vector2i(x,y))
+					if minf(col.g,col.b)-col.r>0.23 and absf(col.g-col.b)<0.21:
+						points.append(Vector2(x,y))
+						center+=Vector2(x,y)
+			center/=maxi(1,points.size())
+			var axis=Vector2.RIGHT
+			if w in [0,1,2,6,9,13,14,15,19,20,21]:
+				var cov=Vector2.ZERO
+				for p in points:
+					var d=p-center
+					cov+=Vector2(d.x*d.x-d.y*d.y,2*d.x*d.y)
+				axis=Vector2.from_angle(cov.angle()*0.5)
+				if (center-Vector2(X[w][f],rect.end.y-113)).dot(axis)<0: axis=-axis
+			var radius=Vector2(1,1)
+			for p in points:
+				var d=p-center
+				radius=radius.max(Vector2(absf(d.dot(axis)),absf(d.dot(axis.orthogonal()))))
+			var pivot=Vector2(X[w][f],rect.end.y)
+			var basis=axis/(maxf(radius.x,radius.y)*2.15)
+			if points.size()<50: center=pivot+Vector2(45,-146)
+			var low:=0.0
+			var high:=0.0
+			for pt in points:
+				low=minf(low,(pt-center).dot(axis))
+				high=maxf(high,(pt-center).dot(axis))
+			var tip: Vector2=center+axis*high
+			var grip: Vector2=center+axis*(low-18)
+			if w in [8,12]:
+				for pt in points:
+					if pt.y>tip.y: tip=pt
+				grip=pivot+Vector2(30,-123)
+			if w in [5,18,24]:
+				for pt in points:
+					if pt.x>tip.x: tip=pt
+			if w in [3,4,6,7,10,11,16,17,22,23]: tip=center
+			if w in [3,4,16,17,22,23]: tip.x+=32
+			if w>=9 and w<=12 and f>=12 or w==7 and f==15: tip=pivot+Vector2(74,-151)
+			# Dual blades can put the fitted axis between two unrelated edges.
+			# Use an interior hand reference for these and for unarmed fall cels.
+			if !rect.has_point(Vector2i(grip)):
+				grip=Vector2(pivot.x+22,rect.position.y+rect.size.y*0.60)
+			rect=rect.grow(2).intersection(Rect2i(xs[f%4],ys[row],xs[f%4+1]-xs[f%4],ys[row+1]-ys[row]))
+			if w in BLADES:
+				var off:=sword_cel(dst,img,f,rect,grip,tip)
+				rect.position+=off
+				var delta:=Vector2(off)
+				center+=(tip-grip)*(LENGTH-1)*0.5+delta
+				tip=grip.lerp(tip,LENGTH)+delta
+				grip+=delta
+				pivot+=delta
+				basis/=LENGTH
+				rect=rect.expand(Vector2i(tip)).grow(7).intersection(Rect2i(Vector2i(f%4,f/4)*SIZE,Vector2i(SIZE,SIZE)))
+			output.store_line("\t\t[Rect2(%s,%s,%s,%s),Vector2%s,Vector2%s,Vector2(%.8f,%.8f),Vector2%s,Vector2%s],"%[rect.position.x,rect.position.y,rect.size.x,rect.size.y,pivot,center.round(),basis.x,basis.y,tip.round(),grip.round()])
+		if w in BLADES:
+			var err=dst.save_png("res://art/poses/tempered/%d.png"%w)
+			assert(err==OK)
+		output.store_line("\t],")
+	output.store_line("]")
+	output.close()
+	quit()

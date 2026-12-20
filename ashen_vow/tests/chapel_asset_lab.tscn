@@ -1,0 +1,8 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://tests/chapel_asset_lab.gd" id="1"]
+
+[node name="ChapelAssetLab" type="Node2D"]
+scale = Vector2(2, 2)
+texture_filter = 1
+script = ExtResource("1")

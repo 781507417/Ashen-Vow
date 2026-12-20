@@ -1,0 +1,14 @@
+**/.godot/
+**/node_modules/
+ashen_build/
+*.log
+*.tmp
+*.save
+*.exe
+*.zip
+.env*
+*.pem
+*.key
+*.pck
+*.avi
+*.mp4
